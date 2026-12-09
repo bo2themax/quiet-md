@@ -207,6 +207,54 @@ impl Values<'_> {
     }
 }
 
+/// The document theme `st` as the values of Finder's Quick Look page (crates/quicklook, `CSS`'s
+/// variables), at the reader's 文档字体 and 正文字号: light, then the look in the dark for a system in
+/// dark mode (`theme::adapt`, as the page is drawn here). src/quicklook_theme.rs writes it out.
+#[cfg(target_os = "macos")]
+pub fn quicklook_vars(st: &Style) -> String {
+    let one = |dark: bool| theme::with_dark(dark, || {
+        let mut out = String::new();
+        // (variable, key, what stands in when the theme leaves it to the text: inherit, transparent or another key)
+        for (var, key, unset) in [
+            ("text", "page.color", ""), ("page", "page.bg", ""), ("link", "a.color", "inherit"), ("quote", "quote.bar-color", "page.color"),
+            ("quote-text", "quote.color", "inherit"), ("line", "table.line", "page.color"), ("th", "th.bg", "transparent"),
+            ("pre", "pre.bg", "transparent"), ("pre-line", "pre.border", "transparent"), ("pre-text", "pre.color", "inherit"),
+            ("code", "code.bg", "transparent"), ("code-line", "code.border", "transparent"), ("code-text", "code.color", "inherit"),
+            ("marker", "bullet.color", "inherit"), ("strong", "strong.color", "inherit"),
+        ] {
+            let v = match st.color(key) {
+                Some(c) => css(c),
+                None if unset.contains('.') => st.color(unset).map_or_else(|| "inherit".into(), css),
+                None if unset.is_empty() => continue,
+                None => unset.into(),
+            };
+            let _ = write!(out, "--{var}:{v};");
+        }
+        // code blocks' colours (`.token.*`), and a Mermaid diagram's as the app draws it
+        for name in ["comment", "keyword", "tag", "literal", "number", "string", "type", "attr", "function"] {
+            if let Some(c) = st.color(&format!("syntax.{name}")) { let _ = write!(out, "--syn-{name}:{};", css(c)); }
+        }
+        let m = crate::mermaid::style();
+        let p = &m.palette;
+        for (var, v) in [("bg", &p.bg), ("fg", &p.fg), ("muted", &p.muted), ("line", &p.line), ("surface", &p.surface), ("surface-alt", &p.surface_alt), ("border", &p.border), ("accent", &p.accent), ("critical", &p.critical)] {
+            let _ = write!(out, "--mm-{var}:{v};");
+        }
+        for (i, (line, fill)) in p.series.iter().zip(&m.fills).enumerate() { let _ = write!(out, "--mm-s{0}:{line};--mm-f{0}:{fill};", i + 1); }
+        out
+    });
+    let px = |n: f32| format!("{}px", css_num(n));
+    let len = |k: &str| px(if scaled(k) { themes::doc_len_in(st, st.num(k)) } else { st.num(k) });
+    let mut sizes = format!("--font:{};--mono:{};", font_stack(themes::doc_font_in(st, "page.font"), false), font_stack(themes::doc_font_in(st, "pre.font"), true));
+    for (var, key) in [("size", "page.size"), ("lh", "page.line"), ("gap", "p.gap"), ("pre-size", "pre.size"), ("pre-lh", "pre.line"), ("table-size", "table.size"), ("table-lh", "table.line-height"), ("title-size", "title.size"), ("title-lh", "title.line"), ("h5-size", "h5.size")] {
+        let _ = write!(sizes, "--{var}:{};", len(key));
+    }
+    let _ = write!(sizes, "--title-weight:{};--h5-weight:{};", css_num(st.num("title.weight")), css_num(st.num("h5.weight")));
+    for l in 1..=4 {
+        let _ = write!(sizes, "--h{l}-size:{};--h{l}-lh:{};--h{l}-weight:{};--h{l}-mt:{};--h{l}-mb:{};", len(&format!("h{l}.size")), len(&format!("h{l}.line")), css_num(st.num(&format!("h{l}.weight"))), len(&format!("h{l}.mt")), len(&format!("h{l}.mb")));
+    }
+    format!(":root{{{sizes}{}}}\n@media (prefers-color-scheme: dark){{:root{{{}}}}}\n", one(false), one(true))
+}
+
 /// A colour as a theme file writes it (8 bits a channel), to compare.
 fn rgba8(c: Option<Hsla>) -> Option<[u8; 4]> { c.map(|c| { let c = c.to_rgb(); [c.r, c.g, c.b, c.a].map(|v| (v * 255.).round() as u8) }) }
 
@@ -699,6 +747,32 @@ mod tests {
         // its title is craft's size but its headings aren't: the title stays above the h1, as in the editor
         assert!(css.contains("h1.title { font-size: 34px;") && css.contains(".h1 { font-size: 26px;"), "{css}");
         assert!(css.contains("hr{height:0;background:none;border-top:1px solid"));
+    }
+
+    /// Finder's Quick Look gets the theme's values, light and in the dark: another theme's text
+    /// colour and sizes, and a dark page for a system in dark mode.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn quick_look_follows_the_theme() {
+        let var = |css: &str, dark: bool, name: &str| -> String {
+            let part = if dark { css.split_once("@media").unwrap().1 } else { css.split_once("@media").unwrap().0 };
+            part.split(&format!("--{name}:")).nth(1).and_then(|r| r.split(';').next()).unwrap_or_default().to_string()
+        };
+        let craft = quicklook_vars(&Style::plain(false));
+        let (notion, _, _) = themes::parse(include_str!("../assets/themes/notion.css"), &[]).unwrap();
+        let other = quicklook_vars(&notion);
+        assert_ne!(var(&craft, false, "text"), var(&other, false, "text"), "{other}");
+        assert_eq!((var(&other, false, "size"), var(&other, false, "h1-size")), ("16px".into(), "30px".into()), "{other}");
+        assert_eq!(var(&craft, false, "size"), "15px");
+        assert!(var(&craft, false, "page") == "#ffffff" && var(&craft, true, "page") != "#ffffff", "{craft}");
+        // code and diagrams: the theme's token colours, the app's diagram palette, light and in the dark
+        assert_eq!(var(&craft, false, "syn-keyword"), "#b2565c");
+        for name in ["syn-comment", "mm-bg", "mm-fg", "mm-s1", "mm-f8"] {
+            assert!(var(&craft, false, name).starts_with('#') && var(&craft, true, name).starts_with('#'), "{name}: {craft}");
+        }
+        assert_ne!(var(&craft, false, "mm-bg"), var(&craft, true, "mm-bg"), "{craft}");
+        assert!(!craft.contains("</"), "{craft}");
+        if std::env::var_os("QUIET_QL_DUMP").is_some() { println!("{craft}"); }
     }
 
     /// 两端对齐随正文段落导出。

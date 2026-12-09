@@ -2540,6 +2540,9 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::devtools::frame_begin();
+        // Finder's Quick Look follows the document theme (a check of one number while it stays).
+        #[cfg(target_os = "macos")]
+        crate::quicklook_theme::sync();
         // iOS, signed out: the sign-in page is the whole window (`cloud::ui::mobile`).
         if let Some(gate) = self.sign_in_gate(cx) && (gate || !crate::cloud::Cloud::ready(cx)) {
             return div().size_full().bg(crate::design::color::background()).child(self.render_sign_in(gate, window, cx)).into_any_element();

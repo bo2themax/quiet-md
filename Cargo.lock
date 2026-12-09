@@ -5713,6 +5713,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "quiet_quicklook"
+version = "0.2.3"
+dependencies = [
+ "base64 0.22.1",
+ "fdl_core",
+ "libc",
+ "pele-rs",
+]
+
+[[package]]
 name = "quiet_web_sync"
 version = "0.2.3"
 dependencies = [

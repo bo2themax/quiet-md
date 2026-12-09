@@ -74,8 +74,32 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>LSHandlerRank</key><string>Alternate</string>
     <key>LSItemContentTypes</key><array><string>public.folder</string></array>
   </dict></array>
+<!-- Types the system has no name for, so Quick Look can name them. Imported:
+     neither format is ours; no published identifier exists for either. -->
+<key>UTImportedTypeDeclarations</key><array><dict>
+    <key>UTTypeIdentifier</key><string>com.excalidraw.excalidraw</string>
+    <key>UTTypeDescription</key><string>Excalidraw Board</string>
+    <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+    <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>excalidraw</string></array></dict>
+  </dict><dict>
+    <key>UTTypeIdentifier</key><string>org.sqlite.sqlite3</string>
+    <key>UTTypeDescription</key><string>SQLite Database</string>
+    <key>UTTypeConformsTo</key><array><string>public.database</string><string>public.data</string></array>
+    <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>sqlite</string></array></dict>
+  </dict></array>
 </dict></plist>
 PLIST
+# QUICKLOOK=1 also gives this bundle Finder's Quick Look for the files Quiet opens (scripts/quicklook-macos.sh)
+# and registers it: off by default, so a hand-test build doesn't take previews over from the
+# installed Quiet. Without it, an extension left by an earlier run is taken away.
+# (one extension a kind of file, each with its own switch in System Settings)
+if [ -n "${QUICKLOOK:-}" ]; then
+  scripts/quicklook-macos.sh "$app" release
+  for appex in "$app"/Contents/PlugIns/QuietQuickLook*.appex; do pluginkit -a "$appex"; done
+elif [ -d "$app/Contents/PlugIns" ]; then
+  for appex in "$app"/Contents/PlugIns/QuietQuickLook*.appex; do [ -d "$appex" ] && { pluginkit -r "$appex" || true; }; done
+  rm -rf "$app/Contents/PlugIns"
+fi
 # No CFBundleURLTypes: quietmd:// links (`quiet open`) go to the installed Quiet.md only, never to
 # this preview. To try them against a build, see docs/design/CLI.md (测试 URL scheme).
 # Signed with one fixed certificate (the first Apple Development identity, or PREVIEW_SIGN_IDENTITY) and

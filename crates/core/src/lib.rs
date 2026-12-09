@@ -26,6 +26,7 @@ pub mod git_history;
 #[cfg(test)]
 mod format_fuzz_tests;
 pub mod guides;
+pub mod highlight;
 pub mod lang;
 pub mod markdown;
 pub mod merge;

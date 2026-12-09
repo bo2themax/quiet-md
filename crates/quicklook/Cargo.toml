@@ -1,0 +1,24 @@
+# Finder's Quick Look for the files Quiet opens, on macOS: the page a preview shows,
+# made by fdl_core and linked into the app's Quick Look extension
+# (packaging/macos/quicklook, built by scripts/quicklook-macos.sh).
+[package]
+name = "quiet_quicklook"
+version = "0.2.3"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+fdl_core = { path = "../core" }
+base64 = "0.22"
+# Mermaid blocks as their diagrams, the app's renderer and kinds (the root Cargo.toml's features):
+pele-rs = { path = "../../vendor/pele-rs", default-features = false, features = ["flowchart", "sequence", "class", "state", "er", "gantt", "pie", "mindmap", "journey", "timeline", "git", "quadrantchart", "xychart"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[lints]
+workspace = true

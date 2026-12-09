@@ -84,6 +84,19 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>LSHandlerRank</key><string>Alternate</string>
     <key>LSItemContentTypes</key><array><string>public.folder</string></array>
   </dict></array>
+<!-- Types the system has no name for, so Quick Look can name them. Imported:
+     neither format is ours; no published identifier exists for either. -->
+<key>UTImportedTypeDeclarations</key><array><dict>
+    <key>UTTypeIdentifier</key><string>com.excalidraw.excalidraw</string>
+    <key>UTTypeDescription</key><string>Excalidraw Board</string>
+    <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+    <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>excalidraw</string></array></dict>
+  </dict><dict>
+    <key>UTTypeIdentifier</key><string>org.sqlite.sqlite3</string>
+    <key>UTTypeDescription</key><string>SQLite Database</string>
+    <key>UTTypeConformsTo</key><array><string>public.database</string><string>public.data</string></array>
+    <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>sqlite</string></array></dict>
+  </dict></array>
 <key>CFBundleURLTypes</key><array><dict>
     <key>CFBundleURLName</key><string>com.s1dashu.quietmd.open</string>
     <key>CFBundleURLSchemes</key><array><string>quietmd</string></array>
@@ -91,6 +104,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
+# Finder's Quick Look for the files Quiet opens: Contents/PlugIns/QuietQuickLook*.appex (one a kind of file), signed there.
+scripts/quicklook-macos.sh "$app" dist
 # The nested tool first: notarization wants every executable signed.
 if [ "$SIGNING_IDENTITY" = - ]; then
   codesign --force --sign - "$app/Contents/MacOS/quiet"
@@ -100,6 +115,10 @@ else
   codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$app"
 fi
 codesign --verify --deep --strict --verbose=2 "$app"
+# Signing the app must leave the extensions their sandbox: the system loads no extension without one.
+for appex in "$app"/Contents/PlugIns/QuietQuickLook*.appex; do
+  codesign -d --entitlements - "$appex" 2>/dev/null | /usr/bin/grep -q com.apple.security.app-sandbox || { echo "The Quick Look extension $(basename "$appex") lost its entitlements" >&2; exit 1; }
+done
 suffix=
 if [ "$SIGNING_IDENTITY" = - ]; then
   suffix=-unsigned

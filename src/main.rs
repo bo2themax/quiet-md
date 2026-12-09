@@ -91,6 +91,8 @@ mod selftest {
 }
 mod sidebar;
 mod local_files;
+#[cfg(target_os = "macos")]
+mod quicklook_theme;
 mod loading;
 mod local_folders;
 #[cfg(any(windows, target_os = "linux", test))]

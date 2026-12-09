@@ -11,13 +11,20 @@ use std::path::Path;
 
 /// `blocks` as an HTML fragment. Local images are inlined as data URIs:
 /// a web page cannot read a `file:` URL.
-pub fn blocks_to_html(blocks: &[Block], library_dir: &Path) -> String {
+pub fn blocks_to_html(blocks: &[Block], library_dir: &Path) -> String { blocks_to_html_with(blocks, library_dir, &|_| None) }
+
+/// A block's own HTML, in place of what is written here (its children too): None leaves it as it is.
+pub type Over<'a> = &'a dyn Fn(&Block) -> Option<String>;
+
+/// `blocks_to_html` for a page that draws some blocks itself (Finder's Quick Look: code blocks
+/// coloured, diagrams drawn), wherever they are nested.
+pub fn blocks_to_html_with(blocks: &[Block], library_dir: &Path, over: Over) -> String {
     let mut out = String::new();
-    write_blocks(blocks, library_dir, &mut out);
+    write_blocks(blocks, library_dir, over, &mut out);
     out
 }
 
-fn write_blocks(list: &[Block], dir: &Path, out: &mut String) {
+fn write_blocks(list: &[Block], dir: &Path, over: Over, out: &mut String) {
     let mut i = 0;
     while i < list.len() {
         // Consecutive items of one kind of list share one `<ul>` / `<ol>`.
@@ -25,7 +32,7 @@ fn write_blocks(list: &[Block], dir: &Path, out: &mut String) {
             BlockKind::Bullet | BlockKind::Todo { .. } => "ul",
             BlockKind::Ordered { .. } => "ol",
             _ => {
-                block(&list[i], dir, out);
+                block(&list[i], dir, over, out);
                 i += 1;
                 continue;
             }
@@ -44,7 +51,7 @@ fn write_blocks(list: &[Block], dir: &Path, out: &mut String) {
                 let _ = write!(out, "<input type=\"checkbox\" disabled{}> ", if done { " checked" } else { "" });
             }
             out.push_str(&inline(&b.text));
-            write_blocks(&b.children, dir, out);
+            write_blocks(&b.children, dir, over, out);
             out.push_str("</li>");
             i += 1;
         }
@@ -61,7 +68,8 @@ fn align(b: &Block) -> &'static str {
     }
 }
 
-fn block(b: &Block, dir: &Path, out: &mut String) {
+fn block(b: &Block, dir: &Path, over: Over, out: &mut String) {
+    if let Some(own) = over(b) { return out.push_str(&own) }
     match &b.kind {
         BlockKind::Text => { let _ = write!(out, "<p{}>{}</p>", align(b), inline(&b.text)); }
         BlockKind::Heading { level, .. } => {
@@ -74,7 +82,7 @@ fn block(b: &Block, dir: &Path, out: &mut String) {
         }
         BlockKind::Quote => {
             out.push_str("<blockquote>");
-            write_blocks(&b.children, dir, out);
+            write_blocks(&b.children, dir, over, out);
             out.push_str("</blockquote>");
         }
         // `callout-block` with these colours reads back as a 高亮块.
@@ -82,20 +90,20 @@ fn block(b: &Block, dir: &Path, out: &mut String) {
             let fill = bg.as_ref().and_then(|c| crate::palette::callout_bg(&c.0)).unwrap_or(crate::palette::hex(0xfff5eb));
             let line = border.as_ref().and_then(|c| crate::palette::callout_border(&c.0)).unwrap_or(crate::palette::hex(0xfed4a4));
             let _ = write!(out, "<div class=\"callout-block\" style=\"background-color:{};border:1px solid {};border-color:{};padding:8px 12px\"><p>{}</p>", css(fill), css(line), css(line), esc(emoji));
-            write_blocks(&b.children, dir, out);
+            write_blocks(&b.children, dir, over, out);
             out.push_str("</div>");
             return;
         }
         BlockKind::Divider => out.push_str("<hr>"),
-        BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. } => return write_blocks(std::slice::from_ref(b), dir, out),
+        BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. } => return write_blocks(std::slice::from_ref(b), dir, over, out),
         BlockKind::Image { src, width, caption, .. } => {
             let Some(url) = image_url(src, dir) else { return };
             let w = width.map(|w| format!(" width=\"{}\"", w.round())).unwrap_or_default();
             let alt = caption.as_deref().filter(|c| !c.is_empty()).map(|c| format!(" alt=\"{}\"", esc(c))).unwrap_or_default();
             let _ = write!(out, "<p{}><img src=\"{}\"{w}{alt}></p>", align(b), esc(&url));
         }
-        BlockKind::Table(t) => table(t, dir, out),
-        BlockKind::Grid | BlockKind::Column { .. } => write_blocks(&b.children, dir, out),
+        BlockKind::Table(t) => table(t, dir, over, out),
+        BlockKind::Grid | BlockKind::Column { .. } => write_blocks(&b.children, dir, over, out),
         BlockKind::File(f) => { let _ = write!(out, "<p>{}</p>", esc(&f.name)); }
         BlockKind::DataTable(t) => {
             let grid = crate::table::block_grid(dir, t);
@@ -123,12 +131,12 @@ fn block(b: &Block, dir: &Path, out: &mut String) {
     // Children of a paragraph or heading: indented under it.
     if !b.children.is_empty() && !b.kind.is_container() {
         out.push_str("<div style=\"margin-left:2em\">");
-        write_blocks(&b.children, dir, out);
+        write_blocks(&b.children, dir, over, out);
         out.push_str("</div>");
     }
 }
 
-fn table(t: &Table, dir: &Path, out: &mut String) {
+fn table(t: &Table, dir: &Path, over: Over, out: &mut String) {
     out.push_str("<table border=\"1\" style=\"border-collapse:collapse\">");
     if let Some(c) = t.caption.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
         let _ = write!(out, "<caption>{}</caption>", esc(c));
@@ -144,7 +152,7 @@ fn table(t: &Table, dir: &Path, out: &mut String) {
             if let Some(w) = t.col_widths.get(c).filter(|_| cell.colspan == 1) { let _ = write!(out, " width=\"{}\"", w.round()); }
             if let Some(bg) = cell.bg.as_ref().and_then(|b| crate::palette::bg_swatch(&b.0)) { let _ = write!(out, " style=\"background-color:{}\"", css(bg)); }
             out.push('>');
-            write_blocks(&cell.blocks, dir, out);
+            write_blocks(&cell.blocks, dir, over, out);
             let _ = write!(out, "</{tag}>");
         }
         out.push_str("</tr>");
