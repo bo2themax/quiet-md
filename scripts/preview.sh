@@ -69,12 +69,27 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>LSItemContentTypes</key><array><string>net.daringfireball.markdown</string></array>
     <key>CFBundleTypeExtensions</key><array><string>md</string><string>markdown</string><string>mdown</string></array>
   </dict><dict>
+    <key>CFBundleTypeName</key><string>Quiet Document</string>
+    <key>CFBundleTypeRole</key><string>Editor</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>LSItemContentTypes</key><array><string>public.xml</string></array>
+  </dict><dict>
+    <key>CFBundleTypeName</key><string>Excalidraw Board</string>
+    <key>CFBundleTypeRole</key><string>Editor</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>LSItemContentTypes</key><array><string>com.excalidraw.excalidraw</string></array>
+  </dict><dict>
+    <key>CFBundleTypeName</key><string>Quiet Data Table</string>
+    <key>CFBundleTypeRole</key><string>Editor</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>LSItemContentTypes</key><array><string>org.sqlite.sqlite3</string></array>
+  </dict><dict>
     <key>CFBundleTypeName</key><string>Folder</string>
     <key>CFBundleTypeRole</key><string>Editor</string>
     <key>LSHandlerRank</key><string>Alternate</string>
     <key>LSItemContentTypes</key><array><string>public.folder</string></array>
   </dict></array>
-<!-- Types the system has no name for, so Quick Look can name them. Imported:
+<!-- Types the system has no name for, so Quick Look and 默认应用 can name them (src/default_app.rs). Imported:
      neither format is ours; no published identifier exists for either. -->
 <key>UTImportedTypeDeclarations</key><array><dict>
     <key>UTTypeIdentifier</key><string>com.excalidraw.excalidraw</string>

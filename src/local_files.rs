@@ -2,6 +2,9 @@
 //! edited where it is in a window of its own, never listed in the sidebar, which
 //! holds top-level folders only (folders opened the same way are `local_folders.rs`).
 //! The library keeps an id for it, for 最近浏览 and so it opens as the same page.
+//! Quiet's other files from the Finder (a document, 画板 or 数据库, Quiet being their
+//! 默认应用) open as their page when they are in a top-level folder, and are imported
+//! otherwise (`opened_kind`).
 
 use fdl_core::vfs::PathExt as _;
 use crate::app::Workspace;
@@ -25,6 +28,15 @@ pub fn is_markdown_path(p: &std::path::Path) -> bool {
 pub fn opens_here(p: &std::path::Path) -> bool {
     p.file_name().and_then(|n| n.to_str()).and_then(fdl_core::shown::kind_of_name).is_some_and(|(kind, markdown)| kind.is_doc() && markdown)
 }
+
+/// One of Quiet's files that is not Markdown, by its name (`shown::LIBRARY_FILES`): a DocxXML
+/// document, a 画板 or a 数据库, which the Finder hands over when Quiet is their 默认应用.
+pub fn opened_kind(p: &std::path::Path) -> Option<fdl_core::store::DocKind> {
+    p.file_name().and_then(|n| n.to_str()).and_then(fdl_core::shown::kind_of_name).filter(|(_, markdown)| !markdown).map(|(kind, _)| kind)
+}
+
+/// One of Quiet's other files that is there to open (`opened_kind`), besides Markdown and folders.
+fn quiet_file(p: &std::path::Path) -> bool { opened_kind(p).is_some() && p.fs_is_file() }
 
 /// Markdown files to open: the system open panel, or a scripted answer.
 fn pick(cx: &mut App) -> impl std::future::Future<Output = Option<Vec<PathBuf>>> + use<> {
@@ -60,10 +72,27 @@ impl Workspace {
     }
 
     /// Open Markdown files and folders where they are: a file outside the top-level
-    /// folders in a window of its own, one inside them here; anything else is imported as before.
+    /// folders in a window of its own, one inside them here. Quiet's other files open as
+    /// their page when a top-level folder lists them; anything else is imported as before,
+    /// and a `.xml` or `.sqlite` that isn't Quiet's (Quiet being their 默认应用) says so.
     pub fn open_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         let (dirs, files): (Vec<PathBuf>, Vec<PathBuf>) = paths.iter().cloned().partition(|p| p.fs_is_dir());
-        let (md, other): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|p| is_markdown_path(p));
+        let (md, mut other): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|p| is_markdown_path(p));
+        let mut listed = None;
+        let mut foreign = vec![];
+        other.retain(|p| {
+            let Some(kind) = opened_kind(p) else { return true };
+            if let Some(id) = self.entry_at(p) { listed = Some(id); return false }
+            if fdl_core::shown::ours(p, kind, false) { return true }
+            foreign.push(p.clone());
+            false
+        });
+        for p in &foreign {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            self.show_toast_with(crate::design::Toast::new(ToastKind::Error, tr("Quiet 打不开这个文件", "Quiet can’t open this file"))
+                .description(crate::localized_format!("「{}」不是 Quiet 的文档或数据库。", "“{}” isn’t a Quiet document or database.", name)), cx);
+        }
+        if let Some(id) = &listed { self.open(id, window, cx); }
         if !other.is_empty() { self.import_paths(&other, None, true, window, cx); }
         if !dirs.is_empty() { self.add_folders(&dirs, window, cx); }
         let (mut last, mut failed) = (None, false);
@@ -83,7 +112,7 @@ impl Workspace {
         // closes once theirs is up; anything it should show (a library page, a folder, an import, a
         // failure's message) brings it into view.
         let unseen = std::mem::take(&mut self.for_files);
-        let close = (unseen && outside && !failed && dirs.is_empty() && other.is_empty()).then(|| window.window_handle());
+        let close = (unseen && outside && !failed && dirs.is_empty() && other.is_empty() && listed.is_none() && foreign.is_empty()).then(|| window.window_handle());
         if unseen && close.is_none() { if crate::devtools::scripted() { crate::devtools::start(window, cx) } else { window.activate_window(); } }
         if let Some(id) = last {
             if outside {
@@ -101,6 +130,13 @@ impl Workspace {
             } else { self.open(&id, window, cx); }
         }
         cx.notify();
+    }
+
+    /// The page a top-level folder lists for the file at `path`, found by the file itself (a link or alias to it counts).
+    fn entry_at(&self, path: &std::path::Path) -> Option<String> {
+        let path = path.fs_canonicalize().ok()?;
+        self.entries.iter().find(|e| self.store.file_path(&e.id)
+            .is_some_and(|p| p.file_name() == path.file_name() && p.fs_canonicalize().is_ok_and(|p| p == path))).map(|e| e.id.clone())
     }
 
     /// An attachment Quiet edits (`opens_here`): opened where it is like
@@ -197,8 +233,7 @@ impl Workspace {
         let folder = path.fs_is_dir().then(|| self.entries.iter().find(|e| e.meta.folder.is_some()
             && self.store.folder_dir(Some(&e.id)).and_then(|d| d.fs_canonicalize().ok()).is_some_and(|d| d == path)).map(|e| e.id.clone())).flatten();
         if let Some(id) = folder { self.open_folder(&id, window, cx); return; }
-        let existing = self.entries.iter().find(|e| self.store.file_path(&e.id)
-            .is_some_and(|p| p.file_name() == path.file_name() && p.fs_canonicalize().is_ok_and(|p| p == path))).map(|e| e.id.clone());
+        let existing = self.entry_at(&path);
         if existing.is_none() && !(is_markdown_path(&path) && path.fs_is_file()) {
             if path.fs_is_file() && !runs_program(&path) { cx.open_with_system(&path); } else { cx.reveal_path(&path); }
             return;
@@ -252,7 +287,7 @@ impl Incoming {
     fn push_args(&self, args: Vec<String>) {
         let (links, paths): (Vec<String>, Vec<String>) = args.into_iter().partition(|a| is_link(a) || a.starts_with("file://"));
         self.push_urls(links);
-        self.0.borrow_mut().0.extend(paths.into_iter().map(PathBuf::from).filter(|p| (is_markdown_path(p) && p.fs_is_file()) || p.fs_is_dir()));
+        self.0.borrow_mut().0.extend(paths.into_iter().map(PathBuf::from).filter(|p| (is_markdown_path(p) && p.fs_is_file()) || quiet_file(p) || p.fs_is_dir()));
     }
 
     /// What a copy running opens instead (`single_instance`): the files, by full paths (its
@@ -269,7 +304,7 @@ impl Incoming {
         let (links, files): (Vec<String>, Vec<String>) = urls.into_iter().partition(|u| is_link(u));
         let paths = files.iter().filter_map(|u| u.strip_prefix("file://")).map(|p| PathBuf::from(crate::markdown::percent_decode(p.trim_end_matches('/'))));
         let mut q = self.0.borrow_mut();
-        q.0.extend(paths.filter(|p| is_markdown_path(p) || p.fs_is_dir()));
+        q.0.extend(paths.filter(|p| is_markdown_path(p) || quiet_file(p) || p.fs_is_dir()));
         q.1.extend(links);
         drop(q);
         arrived();
@@ -300,6 +335,9 @@ impl Incoming {
                     };
                     let paths = std::mem::take(&mut self.0.borrow_mut().0);
                     let _ = target.update(cx, |w, window, cx| {
+                        // Quiet's other files wait for the folders to be listed: one in them opens as its page, not as a copy.
+                        let (later, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| w.store.loading() && opened_kind(p).is_some());
+                        self.0.borrow_mut().0.extend(later);
                         // a script never takes the keyboard or the front
                         if !w.for_files && !crate::devtools::scripted() { window.activate_window(); }
                         if !paths.is_empty() { w.open_paths(&paths, window, cx); }
@@ -380,6 +418,21 @@ mod tests {
         for l in crate::settings::Lang::ALL.into_iter().filter(|l| !matches!(l, crate::settings::Lang::Zh | crate::settings::Lang::En)) {
             for k in TEXTS { assert!(crate::l10n::get(l, k).is_some(), "{l:?}: {k}"); }
         }
+    }
+
+    /// The Finder hands over Quiet's other files too (Quiet being their 默认应用), by the same list.
+    #[test]
+    fn quiet_files_come_from_the_finder() {
+        use fdl_core::store::DocKind;
+        for (p, kind) in [("周报.xml", DocKind::Doc), ("图.EXCALIDRAW", DocKind::Board), ("表.sqlite", DocKind::Table)] { assert_eq!(super::opened_kind(std::path::Path::new(p)), Some(kind), "{p}"); }
+        for p in ["a.md", "报告.pdf", "无扩展名", ".xml"] { assert_eq!(super::opened_kind(std::path::Path::new(p)), None, "{p}"); }
+        let dir = std::env::temp_dir().join(format!("arrives-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["a.md", "b.xml", "c.excalidraw", "d.sqlite", "e.pdf"] { std::fs::write(dir.join(f), "").unwrap(); }
+        let came: Vec<bool> = ["a.md", "b.xml", "c.excalidraw", "d.sqlite", "e.pdf", "gone.xml"].iter().map(|f| super::quiet_file(&dir.join(f))).collect();
+        assert!(!super::quiet_file(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(came, [false, true, true, true, false, false]);
     }
 
     /// Only Markdown is edited where it is; the list is `shown::LIBRARY_FILES`.

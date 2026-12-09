@@ -92,6 +92,8 @@ mod selftest {
 mod sidebar;
 mod local_files;
 #[cfg(target_os = "macos")]
+mod default_app;
+#[cfg(target_os = "macos")]
 mod quicklook_theme;
 mod loading;
 mod local_folders;

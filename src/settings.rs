@@ -649,6 +649,10 @@ pub(crate) fn row(title: impl Into<SharedString>, desc: Option<SharedString>, co
 
 fn desc(s: &'static str) -> Option<SharedString> { Some(s.into()) }
 
+// The kind of file 默认应用 shows (`default_app::Kind`), for the session: the menu only picks what the row is about.
+#[cfg(target_os = "macos")]
+thread_local! { static DEFAULT_APP_KIND: std::cell::Cell<crate::default_app::Kind> = const { std::cell::Cell::new(crate::default_app::Kind::Markdown) }; }
+
 /// A `Switch` that takes the click (the switch itself only draws).
 pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> crate::design::focus::Focusable {
     let id = id.into();
@@ -1857,6 +1861,7 @@ impl Workspace {
                         |w, i, cx| w.set_pref(|p| p.start_folder = i == 1, cx), cx)).into_any_element()),
                 (!cfg!(target_family = "wasm") && !cfg!(mobile)).then(|| row(tr("单独打开的文件收起侧栏", "No sidebar for files opened alone"), desc(tr("用「打开文件…」或系统的打开方式打开的 Markdown 文件，在新窗口里不显示侧栏。", "Markdown files opened with Open File… or the system’s Open With get a window without the sidebar.")),
                     switch("pref-local-sidebar", p.local_sidebar_closed).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.local_sidebar_closed = !p.local_sidebar_closed, cx)))).into_any_element()),
+                self.default_app_row(cx),
             ].into_iter().flatten().collect()))
             .child(group("group-links", Some(tr("链接与搜索", "Links and search")), links.into_iter().chain([
                 // 网页搜索 opens the selection in the browser; which site is the
@@ -1868,6 +1873,43 @@ impl Workspace {
                 }).into_any_element(),
             ]).collect()))
             .into_any_element()
+    }
+
+    /// 默认应用 (macOS, in a bundle): the kind of file picked in its menu, whether those open in
+    /// Quiet when double-clicked, and the button that makes it so. `.xml` and `.sqlite` are other
+    /// programs' too, which the description says.
+    #[cfg(target_os = "macos")]
+    fn default_app_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::default_app::Kind;
+        let kind = DEFAULT_APP_KIND.get();
+        let is = crate::default_app::state(kind)?;
+        let labels = vec![tr("Markdown 文件 (.md)", "Markdown files (.md)"), tr("文档 (.xml)", "Documents (.xml)"), tr("画板 (.excalidraw)", "Boards (.excalidraw)"), tr("数据库 (.sqlite)", "Databases (.sqlite)")];
+        let about = match kind {
+            Kind::Doc => tr("在访达里双击 .xml 文件时用 Quiet 打开。这会包括所有 .xml 文件，不只是 Quiet 的文档；Quiet 打不开的会提示。更改前系统会先询问。", "Every .xml file double-clicked in Finder opens in Quiet, not only Quiet’s documents; Quiet says so when it can’t open one. macOS asks before it changes this."),
+            Kind::Table => tr("在访达里双击 .sqlite 文件时用 Quiet 打开。这会包括其他程序的数据库；Quiet 打不开的会提示。更改前系统会先询问。", "Every .sqlite file double-clicked in Finder opens in Quiet, other programs’ databases too; Quiet says so when it can’t open one. macOS asks before it changes this."),
+            _ => tr("在访达里双击这类文件时用 Quiet 打开。更改前系统会先询问。", "Files of this kind double-clicked in Finder open in Quiet. macOS asks before it changes this."),
+        };
+        let at = Kind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
+        let pick = self.select("default-app-kind", labels, at, |_, i, cx| { DEFAULT_APP_KIND.set(Kind::ALL.get(i).copied().unwrap_or(Kind::Markdown)); cx.notify(); }, cx);
+        let make = if is { button("default-app", tr("已是默认", "Already the default")).disabled(true) }
+            else { button("default-app", tr("设为默认", "Make default")).on_click(cx.listener(move |w, _, _, cx| w.ask_default_app(kind, cx))) };
+        Some(row(tr("默认应用", "Default app"), desc(about), div().flex().items_center().gap(px(8.)).child(pick).child(make)).into_any_element())
+    }
+    #[cfg(not(target_os = "macos"))]
+    fn default_app_row(&self, _: &mut Context<Self>) -> Option<AnyElement> { None }
+
+    /// 设为默认: the system asks the person first, so the row follows its answer whenever that comes (scripted runs only log it).
+    #[cfg(target_os = "macos")]
+    fn ask_default_app(&mut self, kind: crate::default_app::Kind, cx: &mut Context<Self>) {
+        if crate::devtools::scripted() { eprintln!("default-app {kind:?}"); return }
+        crate::default_app::ask(kind);
+        cx.spawn(async move |this, cx| {
+            for _ in 0..240 {
+                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                if crate::default_app::state(kind) == Some(true) { break }
+            }
+            let _ = this.update(cx, |_, cx| cx.notify());
+        }).detach();
     }
 
     /// 网络与隐私: everything that may go over the network on its own (split off 通用, 2026-12-04).
